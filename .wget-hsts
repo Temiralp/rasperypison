@@ -1,0 +1,5 @@
+# HSTS 1.0 Known Hosts database for GNU Wget.
+# Edit at your own risk.
+# <hostname>	<port>	<incl. subdomains>	<created>	<max-age>
+big.oisd.nl	0	1	1765727809	31536000
+raw.githubusercontent.com	0	0	1765731460	31536000
