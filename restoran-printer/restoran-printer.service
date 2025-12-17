@@ -1,0 +1,33 @@
+[Unit]
+Description=Restoran Printer Service - MQTT to Thermal Printer
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/restoran-printer
+Environment="NODE_ENV=production"
+
+# Node.js path (değiştir eğer farklıysa)
+ExecStart=/usr/bin/node /home/pi/restoran-printer/index.js
+
+# Otomatik yeniden başlatma
+Restart=always
+RestartSec=10
+
+# Hata durumunda
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=restoran-printer
+
+# Kaynak limitleri
+LimitNOFILE=65536
+
+# Güvenlik
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+

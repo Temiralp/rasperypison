@@ -7,30 +7,153 @@ class PrinterService {
     this.printer = null;
     this.config = null;
     this.isConnected = false;
+    this.currentInterface = null;
+    this.watchdogInterval = null;
+    this.reconnectAttempts = 0;
+    this.maxReconnectAttempts = 3;
   }
 
   /**
-   * Yazıcıyı başlat
+   * Tüm olası yazıcı portlarını tara
+   */
+  async scanForPrinters() {
+    const possiblePorts = [
+      '/dev/usb/lp0',
+      '/dev/usb/lp1',
+      '/dev/usb/lp2',
+      '/dev/ttyUSB0',
+      '/dev/ttyUSB1',
+      '/dev/ttyUSB2',
+      '/dev/serial/by-id/usb-*' // Wildcard - gerçekte glob kullanılmalı
+    ];
+
+    console.log('[SCAN] 🔍 Yazıcı taranıyor...');
+
+    for (const port of possiblePorts) {
+      // Wildcard kontrolü atla (gerçek uygulamada glob kullanılır)
+      if (port.includes('*')) continue;
+
+      try {
+        // Port var mı kontrol et
+        if (fs.existsSync(port)) {
+          console.log(`[SCAN] ✓ Bulundu: ${port}`);
+          
+          // Bu port ile bağlantı dene
+          const canConnect = await this.testConnection(port);
+          if (canConnect) {
+            console.log(`[SCAN] ✅ Çalışan yazıcı bulundu: ${port}`);
+            return port;
+          } else {
+            console.log(`[SCAN] ⚠️  Port var ama bağlantı başarısız: ${port}`);
+          }
+        }
+      } catch (error) {
+        // Port erişilemez, devam et
+        continue;
+      }
+    }
+
+    console.log('[SCAN] ❌ Hiçbir yazıcı bulunamadı');
+    return null;
+  }
+
+  /**
+   * Belirli bir port ile bağlantı testi
+   */
+  async testConnection(port) {
+    try {
+      // Config yoksa default config kullan
+      const testConfig = this.config || {
+        type: 'epson',
+        width: 48,
+        characterSet: 'TURKEY'
+      };
+
+      const testPrinter = new ThermalPrinter({
+        type: PrinterTypes[testConfig.type.toUpperCase()] || PrinterTypes.EPSON,
+        interface: port,
+        width: testConfig.width,
+        characterSet: CharacterSet[testConfig.characterSet] || CharacterSet.TURKEY,
+        removeSpecialCharacters: false,
+        lineCharacter: '-',
+        options: { timeout: 2000 } // Kısa timeout
+      });
+
+      const isConnected = await testPrinter.isPrinterConnected();
+      return isConnected;
+
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /**
+   * Yazıcıyı başlat (otomatik algılama ile)
    */
   async initialize() {
     try {
-      // Config dosyasını oku
+      // Config dosyasını oku (varsa)
       const configPath = path.join(__dirname, '../config/printer.json');
-      this.config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-
-      if (!this.config.enabled) {
-        console.log('[PRINTER] ⚠️  Yazıcı devre dışı (config.enabled = false)');
-        return false;
+      if (fs.existsSync(configPath)) {
+        this.config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+        
+        if (!this.config.enabled) {
+          console.log('[PRINTER] ⚠️  Yazıcı devre dışı (config.enabled = false)');
+          return false;
+        }
+      } else {
+        // Config yoksa default config kullan
+        this.config = {
+          type: 'epson',
+          width: 48,
+          characterSet: 'TURKEY',
+          enabled: true,
+          testPrintOnStart: false
+        };
+        console.log('[PRINTER] ℹ️  Config bulunamadı, default ayarlar kullanılıyor');
       }
 
       console.log('[PRINTER] 🔧 Yazıcı başlatılıyor...');
-      console.log(`[PRINTER] 📍 Interface: ${this.config.interface}`);
-      console.log(`[PRINTER] 📏 Width: ${this.config.width} karakter`);
 
-      // Yazıcı nesnesi oluştur
+      // Otomatik yazıcı tarama
+      const foundPort = await this.scanForPrinters();
+
+      if (!foundPort) {
+        console.log('[PRINTER] ❌ Yazıcı bulunamadı!');
+        console.log('[PRINTER] 💡 Kontrol edin:');
+        console.log('[PRINTER]    - Yazıcı açık mı?');
+        console.log('[PRINTER]    - USB kablosu bağlı mı?');
+        console.log('[PRINTER] 🔄 Watchdog sistemi devrede, yazıcı takılınca otomatik algılanacak');
+        
+        // Watchdog'u başlat (sürekli kontrol)
+        this.startWatchdog();
+        return false;
+      }
+
+      // Yazıcıyı kur
+      this.currentInterface = foundPort;
+      return await this.connectToPrinter(foundPort);
+
+    } catch (error) {
+      console.error('[PRINTER] 💥 Başlatma hatası:', error.message);
+      this.isConnected = false;
+      
+      // Watchdog'u başlat
+      this.startWatchdog();
+      return false;
+    }
+  }
+
+  /**
+   * Belirli bir port ile yazıcıya bağlan
+   */
+  async connectToPrinter(port) {
+    try {
+      console.log(`[PRINTER] 🔌 Bağlanılıyor: ${port}`);
+
       this.printer = new ThermalPrinter({
         type: PrinterTypes[this.config.type.toUpperCase()] || PrinterTypes.EPSON,
-        interface: this.config.interface,
+        interface: port,
         width: this.config.width,
         characterSet: CharacterSet[this.config.characterSet] || CharacterSet.TURKEY,
         removeSpecialCharacters: false,
@@ -38,32 +161,83 @@ class PrinterService {
         options: this.config.options || { timeout: 5000 }
       });
 
-      // Bağlantı testi
       const isConnected = await this.printer.isPrinterConnected();
       this.isConnected = isConnected;
+      this.currentInterface = port;
 
       if (isConnected) {
         console.log('[PRINTER] ✅ Yazıcı bağlantısı başarılı!');
+        console.log(`[PRINTER] 📍 Port: ${port}`);
+        console.log(`[PRINTER] 📏 Genişlik: ${this.config.width} karakter`);
         
+        this.reconnectAttempts = 0;
+
         // Test fişi bas (istersen)
         if (this.config.testPrintOnStart) {
           await this.printTest();
         }
+
+        // Watchdog'u başlat (bağlantı kopma kontrolü için)
+        this.startWatchdog();
         
         return true;
       } else {
-        console.log('[PRINTER] ❌ Yazıcı bulunamadı!');
-        console.log('[PRINTER] 💡 Kontrol edin:');
-        console.log(`[PRINTER]    - ${this.config.interface} doğru mu?`);
-        console.log(`[PRINTER]    - Yazıcı açık mı?`);
-        console.log(`[PRINTER]    - USB kablosu bağlı mı?`);
+        console.log('[PRINTER] ❌ Bağlantı başarısız');
         return false;
       }
 
     } catch (error) {
-      console.error('[PRINTER] 💥 Başlatma hatası:', error.message);
+      console.error('[PRINTER] 💥 Bağlantı hatası:', error.message);
       this.isConnected = false;
       return false;
+    }
+  }
+
+  /**
+   * Watchdog - Sürekli yazıcı durumunu kontrol et
+   */
+  startWatchdog() {
+    // Varolan watchdog'u temizle
+    if (this.watchdogInterval) {
+      clearInterval(this.watchdogInterval);
+    }
+
+    console.log('[WATCHDOG] 🐕 Başlatıldı (Her 10 saniyede kontrol)');
+
+    this.watchdogInterval = setInterval(async () => {
+      try {
+        if (!this.isConnected) {
+          // Yazıcı bağlı değil, tekrar tara
+          console.log('[WATCHDOG] 🔍 Yazıcı aranıyor...');
+          const foundPort = await this.scanForPrinters();
+          
+          if (foundPort) {
+            console.log(`[WATCHDOG] ✅ Yazıcı bulundu: ${foundPort}`);
+            await this.connectToPrinter(foundPort);
+          }
+        } else {
+          // Yazıcı bağlı, durumunu kontrol et
+          const status = await this.checkStatus();
+          if (!status.connected) {
+            console.log('[WATCHDOG] ⚠️  Yazıcı bağlantısı koptu, yeniden taranıyor...');
+            this.isConnected = false;
+            this.printer = null;
+          }
+        }
+      } catch (error) {
+        // Sessizce devam et
+      }
+    }, 10000); // 10 saniye
+  }
+
+  /**
+   * Watchdog'u durdur
+   */
+  stopWatchdog() {
+    if (this.watchdogInterval) {
+      clearInterval(this.watchdogInterval);
+      this.watchdogInterval = null;
+      console.log('[WATCHDOG] 🛑 Durduruldu');
     }
   }
 
@@ -85,6 +259,7 @@ class PrinterService {
       this.printer.drawLine();
       this.printer.alignLeft();
       this.printer.println('Yazıcı bağlantısı başarılı!');
+      this.printer.println(`Port: ${this.currentInterface}`);
       this.printer.println(`Tarih: ${new Date().toLocaleString('tr-TR')}`);
       this.printer.drawLine();
       this.printer.cut();
@@ -95,17 +270,18 @@ class PrinterService {
 
     } catch (error) {
       console.error('[PRINTER] ❌ Test fişi hatası:', error.message);
+      this.isConnected = false;
       return false;
     }
   }
 
   /**
    * Adisyon fişi yazdır
-   * @param {Object} orderData - Sipariş verisi (MQTT'den gelen)
    */
   async printReceipt(orderData) {
     if (!this.printer || !this.isConnected) {
       console.log('[PRINTER] ⚠️  Yazıcı bağlı değil, fiş yazdırılamadı');
+      console.log('[PRINTER] 🔄 Watchdog sistemi yazıcıyı arıyor...');
       return false;
     }
 
@@ -204,6 +380,7 @@ class PrinterService {
 
     } catch (error) {
       console.error(`[PRINTER] ❌ Yazdırma hatası:`, error.message);
+      this.isConnected = false;
       return false;
     }
   }
@@ -222,15 +399,25 @@ class PrinterService {
       return {
         connected: isConnected,
         message: isConnected ? 'Bağlı' : 'Bağlı değil',
-        interface: this.config?.interface || 'N/A'
+        interface: this.currentInterface || 'N/A'
       };
     } catch (error) {
+      this.isConnected = false;
       return {
         connected: false,
         message: error.message,
-        interface: this.config?.interface || 'N/A'
+        interface: this.currentInterface || 'N/A'
       };
     }
+  }
+
+  /**
+   * Servisi temizle
+   */
+  cleanup() {
+    this.stopWatchdog();
+    this.printer = null;
+    this.isConnected = false;
   }
 }
 
@@ -251,4 +438,3 @@ module.exports = {
   PrinterService,
   getPrinterService
 };
-
