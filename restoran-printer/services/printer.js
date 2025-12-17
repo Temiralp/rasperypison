@@ -154,6 +154,7 @@ class PrinterService {
         type: PrinterTypes[this.config.type.toUpperCase()] || PrinterTypes.EPSON,
         interface: port,
         width: this.config.width,
+        characterSet: this.config.characterSet || 'TURKEY',
         removeSpecialCharacters: false,
         lineCharacter: '-',
         options: this.config.options || { timeout: 5000 }

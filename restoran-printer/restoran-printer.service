@@ -7,11 +7,11 @@ Wants=network-online.target
 Type=simple
 User=pi
 Group=pi
-WorkingDirectory=/home/pi/restoran-printer
+WorkingDirectory=/home/pi/pi/restoran-printer
 Environment="NODE_ENV=production"
 
 # Node.js path (değiştir eğer farklıysa)
-ExecStart=/usr/bin/node /home/pi/restoran-printer/index.js
+ExecStart=/usr/bin/node /home/pi/pi/restoran-printer/index.js
 
 # Otomatik yeniden başlatma
 Restart=always

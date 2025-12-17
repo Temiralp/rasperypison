@@ -23,7 +23,7 @@ const MQTT_CONFIG = {
   keepalive: 60,
 };
 
-const TOPIC = '#'; // Tüm topic'leri dinle
+const TOPIC = 'restaurant/orders/new'; // Sadece yeni siparişleri dinle
 
 // ========================================
 // DUPLICATE DETECTION
