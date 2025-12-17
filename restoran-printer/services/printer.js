@@ -379,12 +379,22 @@ class PrinterService {
 
       // Yazdır
       await this.printer.execute();
+      
+      // Buffer'ı temizle (bir sonraki yazdırma için)
+      this.printer.clear();
+      
       console.log(`[PRINTER] ✅ Fiş yazdırıldı: #${orderData.order_id}`);
       return true;
 
     } catch (error) {
       console.error(`[PRINTER] ❌ Yazdırma hatası:`, error.message);
       this.isConnected = false;
+      
+      // Hata durumunda da buffer'ı temizle
+      try {
+        this.printer.clear();
+      } catch (e) {}
+      
       return false;
     }
   }
