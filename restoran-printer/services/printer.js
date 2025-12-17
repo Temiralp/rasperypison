@@ -73,7 +73,7 @@ class PrinterService {
         type: PrinterTypes[testConfig.type.toUpperCase()] || PrinterTypes.EPSON,
         interface: port,
         width: testConfig.width,
-        characterSet: CharacterSet[testConfig.characterSet] || CharacterSet.TURKEY,
+        characterSet: 'CP857', // Türkçe karakter desteği
         removeSpecialCharacters: false,
         lineCharacter: '-',
         options: { timeout: 2000 } // Kısa timeout
@@ -155,7 +155,7 @@ class PrinterService {
         type: PrinterTypes[this.config.type.toUpperCase()] || PrinterTypes.EPSON,
         interface: port,
         width: this.config.width,
-        characterSet: CharacterSet[this.config.characterSet] || CharacterSet.TURKEY,
+        characterSet: 'CP857', // Türkçe karakter desteği
         removeSpecialCharacters: false,
         lineCharacter: '-',
         options: this.config.options || { timeout: 5000 }
@@ -304,19 +304,23 @@ class PrinterService {
       this.printer.bold(true);
       this.printer.println(`Siparis No: ${orderData.order_id}`);
       this.printer.bold(false);
-      this.printer.println(`Tarih: ${orderData.order_date || 'N/A'}`);
-      this.printer.println(`Saat: ${orderData.order_time_only || 'N/A'}`);
-      this.printer.println(`Tip: ${orderData.order_type || 'N/A'}`);
+      
+      // Timestamp'i parse et
+      const timestamp = orderData.timestamp || '';
+      const [datePart, timePart] = timestamp.split(' ');
+      this.printer.println(`Tarih: ${datePart || 'N/A'}`);
+      this.printer.println(`Saat: ${timePart || 'N/A'}`);
+      this.printer.println(`Odeme: ${orderData.payment_type || 'N/A'}`);
       
       // Masa/Müşteri bilgisi
-      if (orderData.table_name) {
-        this.printer.println(`Masa: ${orderData.table_name}`);
+      if (orderData.customer && orderData.customer.name) {
+        this.printer.println(`Musteri: ${orderData.customer.name}`);
       }
-      if (orderData.customer_name) {
-        this.printer.println(`Musteri: ${orderData.customer_name}`);
+      if (orderData.customer && orderData.customer.phone) {
+        this.printer.println(`Tel: ${orderData.customer.phone}`);
       }
-      if (orderData.customer_phone) {
-        this.printer.println(`Tel: ${orderData.customer_phone}`);
+      if (orderData.address && orderData.address.title) {
+        this.printer.println(`Adres: ${orderData.address.title}`);
       }
 
       this.printer.drawLine();
@@ -330,14 +334,16 @@ class PrinterService {
       if (orderData.items && orderData.items.length > 0) {
         orderData.items.forEach((item, index) => {
           // Ürün adı ve miktar
-          this.printer.println(`${index + 1}. ${item.product_name}`);
+          this.printer.println(`${index + 1}. ${item.name || item.product_name || 'Urun'}`);
           
           // Miktar ve fiyat
-          const qtyPrice = `   ${item.quantity} x ${item.unit_price || item.price || '0'} TL`;
-          const totalPrice = `${item.total_price} TL`;
+          const unitPrice = item.unit_price || item.price || 0;
+          const totalPrice = item.total || item.total_price || (item.quantity * unitPrice);
+          const qtyPrice = `   ${item.quantity} x ${unitPrice} TL`;
+          const totalPriceStr = `${totalPrice} TL`;
           this.printer.tableCustom([
             { text: qtyPrice, align: 'LEFT', width: 0.7 },
-            { text: totalPrice, align: 'RIGHT', width: 0.3 }
+            { text: totalPriceStr, align: 'RIGHT', width: 0.3 }
           ]);
 
           // Opsiyonlar
