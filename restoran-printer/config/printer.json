@@ -1,0 +1,12 @@
+{
+  "type": "epson",
+  "interface": "/dev/usb/lp0",
+  "width": 48,
+  "characterSet": "TURKEY",
+  "enabled": true,
+  "testPrintOnStart": false,
+  "options": {
+    "timeout": 5000
+  }
+}
+
