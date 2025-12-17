@@ -26,6 +26,23 @@ const MQTT_CONFIG = {
 const TOPIC = '#'; // Tüm topic'leri dinle
 
 // ========================================
+// DUPLICATE DETECTION
+// ========================================
+const printedOrders = new Map(); // order_id -> {timestamp, printCount}
+const DUPLICATE_TIMEOUT = 3600000; // 1 saat
+
+// Her dakika eski kayıtları temizle
+setInterval(() => {
+  const now = Date.now();
+  for (const [orderId, info] of printedOrders.entries()) {
+    if (now - info.timestamp > DUPLICATE_TIMEOUT) {
+      printedOrders.delete(orderId);
+      console.log(`[CLEANUP] 🗑️  Eski sipariş temizlendi: #${orderId}`);
+    }
+  }
+}, 60000);
+
+// ========================================
 // SERVİS BAŞLAT
 // ========================================
 console.log('');
@@ -86,13 +103,19 @@ function connectMQTT() {
   });
 
   // Mesaj geldi
-  mqttClient.on('message', async (topic, message) => {
+  mqttClient.on('message', async (topic, message, packet) => {
+    const receiveTime = Date.now();
+    const receiveDate = new Date().toLocaleString('tr-TR');
+    
     console.log('\n' + '═'.repeat(60));
     console.log('📨 YENİ MESAJ!');
     console.log('═'.repeat(60));
     console.log(`[MQTT] Topic: ${topic}`);
-    console.log(`[MQTT] Zaman: ${new Date().toLocaleString('tr-TR')}`);
+    console.log(`[MQTT] Zaman: ${receiveDate}`);
     console.log(`[MQTT] Boyut: ${message.length} bytes`);
+    console.log(`[MQTT] QoS: ${packet.qos}`);
+    console.log(`[MQTT] Retain: ${packet.retain ? '⚠️  YES (Eski mesaj!)' : 'No'}`);
+    console.log(`[MQTT] Duplicate: ${packet.dup ? '⚠️  YES (Tekrar!)' : 'No'}`);
     console.log('─'.repeat(60));
 
     try {
@@ -105,15 +128,56 @@ function connectMQTT() {
         console.log(`[ORDER] 🆔 Sipariş No: ${data.order_id}`);
         console.log(`[ORDER] 💰 Toplam: ${data.total_amount} TL`);
         console.log(`[ORDER] 📦 Ürün Sayısı: ${data.items?.length || 0}`);
+
+        // DUPLICATE KONTROL
+        if (printedOrders.has(data.order_id)) {
+          const info = printedOrders.get(data.order_id);
+          const timeDiff = ((receiveTime - info.timestamp) / 1000).toFixed(1);
+          console.log('');
+          console.log('[DUPLICATE] ⚠️⚠️⚠️ AYNI SİPARİŞ TEKRAR GELDİ!');
+          console.log(`[DUPLICATE] 🆔 Sipariş: #${data.order_id}`);
+          console.log(`[DUPLICATE] 🕐 İlk Yazdırma: ${new Date(info.timestamp).toLocaleString('tr-TR')}`);
+          console.log(`[DUPLICATE] ⏱️  Geçen Süre: ${timeDiff} saniye`);
+          console.log(`[DUPLICATE] 📊 Yazdırma Sayısı: ${info.printCount}`);
+          console.log(`[DUPLICATE] ⏭️  ATLANACAK - YAZDIRILMAYACAK!`);
+          console.log('');
+          
+          // Sayacı artır
+          info.printCount++;
+          printedOrders.set(data.order_id, info);
+          
+          console.log('═'.repeat(60));
+          console.log('⏳ Yeni sipariş bekleniyor...\n');
+          return; // ATLA!
+        }
+
         console.log('');
 
         // FİŞ YAZDIR!
         if (printerService && printerService.isConnected) {
+          console.log('[PRINT] ⏱️  YAZDIRMA BAŞLIYOR...');
+          console.log(`[PRINT] 🕐 Başlangıç: ${receiveDate}`);
+          
+          const printStartTime = Date.now();
           const success = await printerService.printReceipt(data);
+          const printEndTime = Date.now();
+          const duration = ((printEndTime - printStartTime) / 1000).toFixed(2);
+          
+          console.log(`[PRINT] 🕐 Bitiş: ${new Date().toLocaleString('tr-TR')}`);
+          console.log(`[PRINT] ⏱️  Süre: ${duration} saniye`);
+          
           if (success) {
-            console.log('[SUCCESS] ✅ Fiş başarıyla yazdırıldı!');
+            console.log('[PRINT] ✅ FİŞ BAŞARIYLA YAZDIRILDI!');
+            
+            // Kaydet (duplicate kontrolü için)
+            printedOrders.set(data.order_id, {
+              timestamp: receiveTime,
+              printCount: 1
+            });
+            console.log(`[PRINT] 💾 Sipariş kaydedildi (duplicate kontrolü için)`);
+            
           } else {
-            console.log('[ERROR] ❌ Fiş yazdırılamadı!');
+            console.log('[PRINT] ❌ FİŞ YAZDIRILAMADI!');
           }
         } else {
           console.log('[WARNING] ⚠️  Yazıcı bağlı değil - sadece log:');
