@@ -73,7 +73,6 @@ class PrinterService {
         type: PrinterTypes[testConfig.type.toUpperCase()] || PrinterTypes.EPSON,
         interface: port,
         width: testConfig.width,
-        characterSet: 'CP857', // Türkçe karakter desteği
         removeSpecialCharacters: false,
         lineCharacter: '-',
         options: { timeout: 2000 } // Kısa timeout
@@ -155,7 +154,6 @@ class PrinterService {
         type: PrinterTypes[this.config.type.toUpperCase()] || PrinterTypes.EPSON,
         interface: port,
         width: this.config.width,
-        characterSet: 'CP857', // Türkçe karakter desteği
         removeSpecialCharacters: false,
         lineCharacter: '-',
         options: this.config.options || { timeout: 5000 }
