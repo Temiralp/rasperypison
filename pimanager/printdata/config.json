@@ -1,0 +1,16 @@
+{
+  "mqtt": {
+    "host": "7a3a45932d6d425d8e6222e4e781d423.s1.eu.hivemq.cloud",
+    "port": 8883,
+    "protocol": "mqtts",
+    "username": "pi_restoran",
+    "password": "Khal18811881..",
+    "clientId": "pi_printdata",
+    "topic": "restaurant/orders/new"
+  },
+  "scanprinter": {
+    "url": "http://localhost:3001"
+  },
+  "duplicateTimeout": 3600000
+}
+

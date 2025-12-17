@@ -1,0 +1,21 @@
+{
+  "port": 3001,
+  "scanInterval": 10000,
+  "printerConfig": {
+    "type": "epson",
+    "width": 48,
+    "characterSet": "PC857_TURKISH",
+    "options": {
+      "timeout": 5000
+    }
+  },
+  "ports": [
+    "/dev/usb/lp0",
+    "/dev/usb/lp1",
+    "/dev/usb/lp2",
+    "/dev/ttyUSB0",
+    "/dev/ttyUSB1",
+    "/dev/ttyUSB2"
+  ]
+}
+

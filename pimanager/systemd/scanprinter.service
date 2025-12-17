@@ -1,0 +1,27 @@
+[Unit]
+Description=ScanPrinter Service - Yazıcı Tarama ve Bağlantı Yönetimi
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/pimanager/scanprinter
+Environment="NODE_ENV=production"
+
+ExecStart=/usr/bin/node /home/pi/pimanager/scanprinter/index.js
+
+Restart=always
+RestartSec=10
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=scanprinter
+
+LimitNOFILE=65536
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+

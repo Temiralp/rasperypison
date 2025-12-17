@@ -1,0 +1,28 @@
+[Unit]
+Description=PrintData Service - MQTT Dinleme ve Yazdırma
+After=network.target scanprinter.service
+Wants=network-online.target
+Requires=scanprinter.service
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/pimanager/printdata
+Environment="NODE_ENV=production"
+
+ExecStart=/usr/bin/node /home/pi/pimanager/printdata/index.js
+
+Restart=always
+RestartSec=10
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=printdata
+
+LimitNOFILE=65536
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+
