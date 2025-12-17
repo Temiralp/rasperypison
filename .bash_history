@@ -173,3 +173,47 @@ sudo systemctl enable wlan0-client-connect.service
 sudo systemctl disable wpa_supplicant.service
 # Reboot
 sudo reboot
+git -v
+git init
+git add --all
+git commit -m "initial commit"
+git config --global user.email "rtemir1881@gmail.com"
+git config --global user.name "Temiralp"
+git add --all
+git commit -m "initial commit"
+git push origin main
+git remote add origin https://github.com/Kut-Teknoloji/pi.git
+git push -u origin main
+git push origin main
+ssh-keygen -t ed25519 -C "pi_kullanici_adi@raspberrypi"
+rm /home/pi/.ssh/yes
+ssh-keygen -t ed25519 -C "pi_kullanici_adi@raspberrypi"
+cat ~/.ssh/id_ed25519.pub
+node --version
+curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
+node -v
+node --version
+sudo apt install nodejs -y
+node --version
+npm --version
+mkdir -p ~/restoran-printer
+cd ~/restoran-printer
+npm init -y
+npm install mqtt
+nano mqtt-test.js
+npm list mqtt,
+npm list mqtt
+node mqtt-test.js
+cd ~/restoran-printer
+nano mqtt-test.js
+node mqtt-test.js
+cd ~/restoran-printer
+nano printer-service.js
+chmod +x printer-service.js
+sudo nano /etc/systemd/system/restoran-printer.service
+sudo systemctl daemon-reload
+sudo systemctl enable restoran-printer.service
+sudo systemctl start restoran-printer.service
+sudo systemctl status restoran-printer.service
+sudo journalctl -u restoran-printer.service -f
+sudo reboot

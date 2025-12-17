@@ -1,0 +1,11 @@
+0 verbose cli /usr/bin/node /usr/bin/npm
+1 info using npm@10.8.2
+2 info using node@v18.20.8
+3 silly config load:file:/usr/lib/node_modules/npm/npmrc
+4 silly config load:file:/home/pi/restoran-printer/.npmrc
+5 silly config load:file:/home/pi/.npmrc
+6 silly config load:file:/usr/etc/npmrc
+7 verbose title npm list mqtt,
+8 verbose argv "list" "mqtt,"
+9 verbose logfile logs-max:10 dir:/home/pi/.npm/_logs/2025-12-16T16_49_06_620Z-
+10 verbose logfile /home/pi/.npm/_logs/2025-12-16T16_49_06_620Z-debug-0.log
