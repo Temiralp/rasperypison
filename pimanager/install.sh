@@ -73,3 +73,5 @@ echo "   sudo systemctl restart printdata"
 echo "   sudo systemctl stop scanprinter printdata"
 echo ""
 
+
+

@@ -7,10 +7,35 @@
 
 const mqtt = require('mqtt');
 const axios = require('axios');
+const fs = require('fs');
+const path = require('path');
 const config = require('./config.json');
 
 // Duplicate kontrolü
 const printedOrders = new Map();
+
+// Mod dosyası yolu
+const MODE_FILE = '/boot/printer-mode.txt';
+
+/**
+ * Yazıcı modunu oku
+ */
+function getPrinterMode() {
+  try {
+    if (fs.existsSync(MODE_FILE)) {
+      const mode = fs.readFileSync(MODE_FILE, 'utf8').trim().toUpperCase();
+      const validModes = ['KASA', 'MUTFAK', 'PAKETLEME', 'DEFAULT'];
+      
+      if (validModes.includes(mode)) {
+        return mode;
+      }
+    }
+  } catch (err) {
+    console.error('[MODE] ⚠️ Mod dosyası okunamadı:', err.message);
+  }
+  
+  return 'DEFAULT'; // Varsayılan
+}
 
 // Her dakika eski kayıtları temizle
 setInterval(() => {
@@ -39,15 +64,301 @@ async function checkPrinterStatus() {
 }
 
 /**
- * Fiş yazdır
+ * Fiş yazdır (Mod bazlı)
  */
 async function printReceipt(orderData) {
+  const mode = getPrinterMode();
+  console.log(`[MODE] 🎯 Mod: ${mode}`);
+
   // Timestamp'i parse et
   const timestamp = orderData.timestamp || '';
   const [datePart, timePart] = timestamp.split(' ');
 
-  // Yazdırma komutları
-  const printCommands = [
+  let printCommands = [];
+
+  // Mod bazlı yazdırma
+  switch (mode) {
+    case 'KASA':
+      printCommands = buildKasaReceipt(orderData, datePart, timePart);
+      break;
+    case 'MUTFAK':
+      printCommands = buildMutfakReceipt(orderData, datePart, timePart);
+      break;
+    case 'PAKETLEME':
+      printCommands = buildPaketlemeReceipt(orderData, datePart, timePart);
+      break;
+    case 'DEFAULT':
+    default:
+      printCommands = buildDefaultReceipt(orderData, datePart, timePart);
+      break;
+  }
+
+  // scanprinter'a gönder
+  try {
+    const response = await axios.post(`${config.scanprinter.url}/print`, {
+      content: printCommands
+    }, {
+      timeout: 10000
+    });
+
+    return response.data.success;
+  } catch (err) {
+    console.error('[PRINT] ❌ Yazdırma hatası:', err.message);
+    return false;
+  }
+}
+
+/**
+ * KASA Modu - Sadece ödeme bilgileri
+ */
+function buildKasaReceipt(orderData, datePart, timePart) {
+  const commands = [
+    { type: 'alignCenter' },
+    { type: 'setTextSize', width: 1, height: 1 },
+    { type: 'bold', value: true },
+    { type: 'text', value: '=== KASA ===' },
+    { type: 'bold', value: false },
+    { type: 'setTextSize', width: 0, height: 0 },
+    { type: 'drawLine' },
+
+    // Sipariş bilgileri
+    { type: 'alignLeft' },
+    { type: 'bold', value: true },
+    { type: 'text', value: `Siparis No: ${orderData.order_id}` },
+    { type: 'bold', value: false },
+    { type: 'text', value: `Tarih: ${datePart || 'N/A'}` },
+    { type: 'text', value: `Saat: ${timePart || 'N/A'}` },
+    { type: 'drawLine' }
+  ];
+
+  // Müşteri bilgisi (sadece isim)
+  if (orderData.customer?.name) {
+    commands.push({ type: 'text', value: `Musteri: ${orderData.customer.name}` });
+  }
+  if (orderData.customer?.phone) {
+    commands.push({ type: 'text', value: `Tel: ${orderData.customer.phone}` });
+  }
+
+  commands.push({ type: 'drawLine' });
+
+  // Ürünler (sadece toplam fiyatlar)
+  commands.push({ type: 'bold', value: true });
+  commands.push({ type: 'text', value: 'URUNLER' });
+  commands.push({ type: 'bold', value: false });
+
+  if (orderData.items && orderData.items.length > 0) {
+    orderData.items.forEach((item, index) => {
+      const itemName = item.name || 'Bilinmeyen Urun';
+      const quantity = item.quantity || 1;
+      const totalPrice = item.total || (quantity * (item.unit_price || 0));
+
+      commands.push({ 
+        type: 'text', 
+        value: `${index + 1}. ${itemName} x${quantity}` 
+      });
+      commands.push({ 
+        type: 'text', 
+        value: `   ${totalPrice.toFixed(2)} TL` 
+      });
+    });
+  }
+
+  commands.push({ type: 'drawLine' });
+
+  // Ödeme ve Toplam
+  commands.push({ type: 'alignLeft' });
+  commands.push({ type: 'bold', value: true });
+  commands.push({ type: 'text', value: `Odeme: ${orderData.payment_type || 'N/A'}` });
+  commands.push({ type: 'alignRight' });
+  commands.push({ 
+    type: 'text', 
+    value: `TOPLAM: ${orderData.total_amount ? orderData.total_amount.toFixed(2) : '0.00'} TL` 
+  });
+  commands.push({ type: 'bold', value: false });
+  commands.push({ type: 'drawLine' });
+
+  commands.push({ type: 'alignCenter' });
+  commands.push({ type: 'text', value: 'Tesekkurler!' });
+  commands.push({ type: 'cut' });
+
+  return commands;
+}
+
+/**
+ * MUTFAK Modu - Sadece ürün detayları
+ */
+function buildMutfakReceipt(orderData, datePart, timePart) {
+  const commands = [
+    { type: 'alignCenter' },
+    { type: 'setTextSize', width: 2, height: 2 },
+    { type: 'bold', value: true },
+    { type: 'text', value: '*** MUTFAK ***' },
+    { type: 'bold', value: false },
+    { type: 'setTextSize', width: 0, height: 0 },
+    { type: 'drawLine' },
+
+    // Sipariş No (büyük)
+    { type: 'alignCenter' },
+    { type: 'setTextSize', width: 1, height: 1 },
+    { type: 'bold', value: true },
+    { type: 'text', value: `#${orderData.order_id}` },
+    { type: 'bold', value: false },
+    { type: 'setTextSize', width: 0, height: 0 },
+    
+    { type: 'alignLeft' },
+    { type: 'text', value: `Saat: ${timePart || 'N/A'}` },
+    { type: 'drawLine' }
+  ];
+
+  // Ürünler (detaylı)
+  commands.push({ type: 'bold', value: true });
+  commands.push({ type: 'text', value: 'URUNLER:' });
+  commands.push({ type: 'bold', value: false });
+  commands.push({ type: 'text', value: '' }); // Boş satır
+
+  if (orderData.items && orderData.items.length > 0) {
+    orderData.items.forEach((item, index) => {
+      const itemName = item.name || 'Bilinmeyen Urun';
+      const quantity = item.quantity || 1;
+
+      commands.push({ type: 'setTextSize', width: 1, height: 1 });
+      commands.push({ type: 'bold', value: true });
+      commands.push({ type: 'text', value: `${index + 1}. ${itemName}` });
+      commands.push({ type: 'bold', value: false });
+      commands.push({ type: 'setTextSize', width: 0, height: 0 });
+      commands.push({ type: 'text', value: `   Adet: ${quantity}` });
+
+      // Seçenekler (ÖNEMLİ!)
+      if (item.options) {
+        commands.push({ type: 'bold', value: true });
+        commands.push({ type: 'text', value: `   >>> ${item.options}` });
+        commands.push({ type: 'bold', value: false });
+      }
+
+      // Notlar (ÖNEMLİ!)
+      if (item.note) {
+        commands.push({ type: 'bold', value: true });
+        commands.push({ type: 'text', value: `   NOT: ${item.note}` });
+        commands.push({ type: 'bold', value: false });
+      }
+
+      commands.push({ type: 'text', value: '' }); // Boş satır
+    });
+  }
+
+  // Genel not
+  if (orderData.note) {
+    commands.push({ type: 'drawLine' });
+    commands.push({ type: 'bold', value: true });
+    commands.push({ type: 'text', value: 'GENEL NOT:' });
+    commands.push({ type: 'bold', value: false });
+    commands.push({ type: 'text', value: orderData.note });
+  }
+
+  commands.push({ type: 'drawLine' });
+  commands.push({ type: 'alignCenter' });
+  commands.push({ type: 'text', value: 'Afiyet Olsun!' });
+  commands.push({ type: 'cut' });
+
+  return commands;
+}
+
+/**
+ * PAKETLEME Modu - Teslimat bilgileri
+ */
+function buildPaketlemeReceipt(orderData, datePart, timePart) {
+  const commands = [
+    { type: 'alignCenter' },
+    { type: 'setTextSize', width: 1, height: 1 },
+    { type: 'bold', value: true },
+    { type: 'text', value: '=== PAKETLEME ===' },
+    { type: 'bold', value: false },
+    { type: 'setTextSize', width: 0, height: 0 },
+    { type: 'drawLine' },
+
+    // Sipariş No
+    { type: 'alignLeft' },
+    { type: 'bold', value: true },
+    { type: 'text', value: `Siparis No: ${orderData.order_id}` },
+    { type: 'bold', value: false },
+    { type: 'text', value: `Saat: ${timePart || 'N/A'}` },
+    { type: 'drawLine' }
+  ];
+
+  // Müşteri bilgisi (detaylı)
+  commands.push({ type: 'bold', value: true });
+  commands.push({ type: 'text', value: 'MUSTERI:' });
+  commands.push({ type: 'bold', value: false });
+
+  if (orderData.customer?.name) {
+    commands.push({ type: 'text', value: `Ad: ${orderData.customer.name}` });
+  }
+  if (orderData.customer?.phone) {
+    commands.push({ type: 'setTextSize', width: 1, height: 1 });
+    commands.push({ type: 'text', value: `Tel: ${orderData.customer.phone}` });
+    commands.push({ type: 'setTextSize', width: 0, height: 0 });
+  }
+
+  // Adres (ÖNEMLİ!)
+  if (orderData.address?.street) {
+    commands.push({ type: 'drawLine' });
+    commands.push({ type: 'bold', value: true });
+    commands.push({ type: 'text', value: 'ADRES:' });
+    commands.push({ type: 'bold', value: false });
+    commands.push({ type: 'text', value: orderData.address.street });
+    if (orderData.address.neighborhood) {
+      commands.push({ type: 'text', value: orderData.address.neighborhood });
+    }
+    if (orderData.address.city) {
+      commands.push({ type: 'text', value: orderData.address.city });
+    }
+  }
+
+  commands.push({ type: 'drawLine' });
+
+  // Ürünler (basit liste)
+  commands.push({ type: 'bold', value: true });
+  commands.push({ type: 'text', value: 'URUNLER:' });
+  commands.push({ type: 'bold', value: false });
+
+  if (orderData.items && orderData.items.length > 0) {
+    orderData.items.forEach((item, index) => {
+      const itemName = item.name || 'Bilinmeyen Urun';
+      const quantity = item.quantity || 1;
+
+      commands.push({ 
+        type: 'text', 
+        value: `${index + 1}. ${itemName} x${quantity}` 
+      });
+    });
+  }
+
+  // Ödeme tipi
+  commands.push({ type: 'drawLine' });
+  commands.push({ type: 'bold', value: true });
+  commands.push({ type: 'text', value: `Odeme: ${orderData.payment_type || 'N/A'}` });
+  commands.push({ type: 'text', value: `Toplam: ${orderData.total_amount ? orderData.total_amount.toFixed(2) : '0.00'} TL` });
+  commands.push({ type: 'bold', value: false });
+
+  // Not
+  if (orderData.note) {
+    commands.push({ type: 'drawLine' });
+    commands.push({ type: 'text', value: `Not: ${orderData.note}` });
+  }
+
+  commands.push({ type: 'drawLine' });
+  commands.push({ type: 'alignCenter' });
+  commands.push({ type: 'text', value: 'Iyi Yolculuklar!' });
+  commands.push({ type: 'cut' });
+
+  return commands;
+}
+
+/**
+ * DEFAULT Modu - Tam fiş (eski versiyon)
+ */
+function buildDefaultReceipt(orderData, datePart, timePart) {
+  const commands = [
     // Başlık
     { type: 'alignCenter' },
     { type: 'setTextSize', width: 1, height: 1 },
@@ -71,25 +382,25 @@ async function printReceipt(orderData) {
 
   // Müşteri bilgisi
   if (orderData.customer?.name) {
-    printCommands.push({ type: 'text', value: `Musteri: ${orderData.customer.name}` });
+    commands.push({ type: 'text', value: `Musteri: ${orderData.customer.name}` });
   }
   if (orderData.customer?.phone) {
-    printCommands.push({ type: 'text', value: `Tel: ${orderData.customer.phone}` });
+    commands.push({ type: 'text', value: `Tel: ${orderData.customer.phone}` });
   }
   if (orderData.address?.street) {
-    printCommands.push({ 
+    commands.push({ 
       type: 'text', 
       value: `Adres: ${orderData.address.street}, ${orderData.address.neighborhood}` 
     });
   }
 
-  printCommands.push({ type: 'drawLine' });
+  commands.push({ type: 'drawLine' });
 
   // Ürünler
-  printCommands.push({ type: 'bold', value: true });
-  printCommands.push({ type: 'text', value: 'URUNLER' });
-  printCommands.push({ type: 'bold', value: false });
-  printCommands.push({ type: 'drawLine' });
+  commands.push({ type: 'bold', value: true });
+  commands.push({ type: 'text', value: 'URUNLER' });
+  commands.push({ type: 'bold', value: false });
+  commands.push({ type: 'drawLine' });
 
   if (orderData.items && orderData.items.length > 0) {
     orderData.items.forEach((item, index) => {
@@ -98,58 +409,46 @@ async function printReceipt(orderData) {
       const unitPrice = item.unit_price || 0;
       const totalPrice = item.total || (quantity * unitPrice);
 
-      printCommands.push({ type: 'text', value: `${index + 1}. ${itemName}` });
-      printCommands.push({ 
+      commands.push({ type: 'text', value: `${index + 1}. ${itemName}` });
+      commands.push({ 
         type: 'text', 
         value: `   ${quantity} x ${unitPrice.toFixed(2)} TL = ${totalPrice.toFixed(2)} TL` 
       });
 
       if (item.options) {
-        printCommands.push({ type: 'text', value: `     Secenek: ${item.options}` });
+        commands.push({ type: 'text', value: `     Secenek: ${item.options}` });
       }
       if (item.note) {
-        printCommands.push({ type: 'text', value: `     Not: ${item.note}` });
+        commands.push({ type: 'text', value: `     Not: ${item.note}` });
       }
     });
   }
 
-  printCommands.push({ type: 'drawLine' });
+  commands.push({ type: 'drawLine' });
 
   // Toplam
-  printCommands.push({ type: 'alignRight' });
-  printCommands.push({ type: 'bold', value: true });
-  printCommands.push({ 
+  commands.push({ type: 'alignRight' });
+  commands.push({ type: 'bold', value: true });
+  commands.push({ 
     type: 'text', 
     value: `TOPLAM: ${orderData.total_amount ? orderData.total_amount.toFixed(2) : '0.00'} TL` 
   });
-  printCommands.push({ type: 'bold', value: false });
-  printCommands.push({ type: 'drawLine' });
+  commands.push({ type: 'bold', value: false });
+  commands.push({ type: 'drawLine' });
 
   // Not
   if (orderData.note) {
-    printCommands.push({ type: 'alignLeft' });
-    printCommands.push({ type: 'text', value: `Not: ${orderData.note}` });
-    printCommands.push({ type: 'drawLine' });
+    commands.push({ type: 'alignLeft' });
+    commands.push({ type: 'text', value: `Not: ${orderData.note}` });
+    commands.push({ type: 'drawLine' });
   }
 
   // Alt bilgi
-  printCommands.push({ type: 'alignCenter' });
-  printCommands.push({ type: 'text', value: 'Afiyet Olsun!' });
-  printCommands.push({ type: 'cut' });
+  commands.push({ type: 'alignCenter' });
+  commands.push({ type: 'text', value: 'Afiyet Olsun!' });
+  commands.push({ type: 'cut' });
 
-  // scanprinter'a gönder
-  try {
-    const response = await axios.post(`${config.scanprinter.url}/print`, {
-      content: printCommands
-    }, {
-      timeout: 10000
-    });
-
-    return response.data.success;
-  } catch (err) {
-    console.error('[PRINT] ❌ Yazdırma hatası:', err.message);
-    return false;
-  }
+  return commands;
 }
 
 /**
@@ -273,6 +572,11 @@ async function main() {
   console.log('═'.repeat(60));
   console.log('');
 
+  // Yazıcı modunu göster
+  const mode = getPrinterMode();
+  console.log('[MODE] 🎯 Yazıcı Modu:', mode);
+  console.log('');
+
   // scanprinter durumunu kontrol et
   console.log('[INIT] 🔍 ScanPrinter servisi kontrol ediliyor...');
   const printerStatus = await checkPrinterStatus();
@@ -306,4 +610,6 @@ process.on('SIGTERM', () => {
 });
 
 main();
+
+
 
