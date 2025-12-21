@@ -26,9 +26,11 @@ pimanager/
 ## 🎯 Mimari
 
 ### scanprinter (Port: 3001)
+- **USB ve Network yazıcı desteği** (otomatik tespit)
 - Yazıcıları sürekli tarar ve bağlantıyı yönetir
 - HTTP API sağlar
-- Watchdog sistemi ile otomatik yeniden bağlanma
+- Watchdog sistemi ile otomatik yeniden bağlanma ve mod geçişi
+- Öncelik bazlı bağlantı (USB → Network veya tersi)
 
 ### printdata
 - MQTT'den sipariş dinler
@@ -42,9 +44,48 @@ pimanager/
 - Yazıcı modunu telefondan değiştirme
 - `/boot/printer-mode.txt` dosyasını yönetir
 
-## 🎯 Yazıcı Modları
+## 🔌 Yazıcı Bağlantı Tipleri
 
-Her Raspberry Pi 4 farklı modda çalışabilir:
+scanprinter servisi **otomatik olarak** yazıcıyı bulur ve bağlanır:
+
+### **USB Mod**
+```
+[Raspberry Pi] --USB--> [Yazıcı]
+```
+- Yazıcı USB kablosu ile Pi'ye takılı
+- Otomatik tespit edilir (`/dev/usb/lp0`)
+- En hızlı ve direkt bağlantı
+
+### **Network Mod**
+```
+[Raspberry Pi] --WiFi/LAN--> [Router] --Ethernet--> [Yazıcı]
+```
+- Yazıcıda Ethernet veya WiFi var
+- `config.json`'da IP adresi belirtilir
+- Birden fazla cihaz aynı yazıcıya yazdırabilir
+- **POS sistemi ile paylaşımlı kullanım için ideal!**
+
+### **Otomatik Mod Seçimi**
+
+scanprinter öncelik sırasına göre otomatik bağlanır:
+
+```
+1. USB kontrol et → Bulundu mu?
+   ✅ EVET → USB modunda çalış
+   ❌ HAYIR → 2. adıma geç
+
+2. Network kontrol et → Bulundu mu?
+   ✅ EVET → Network modunda çalış
+   ❌ HAYIR → Yazıcı yok (hata)
+```
+
+**Watchdog:** Her 30 saniyede kontrol eder. USB takılırsa/çıkarsa otomatik geçiş yapar.
+
+---
+
+## 🎯 Yazıcı Modları (Fiş Tipleri)
+
+Her Raspberry Pi 4 farklı mod da çalışabilir:
 
 ### 🏪 KASA Modu
 Sadece ödeme ve toplam bilgileri:
@@ -102,8 +143,38 @@ Bu script şunları yapar:
 
 ### 3. Config Dosyalarını Düzenle
 
-- `scanprinter/config.json` - Yazıcı ayarları
-- `printdata/config.json` - MQTT ayarları
+#### scanprinter/config.json - Yazıcı Bağlantısı
+
+```json
+{
+  "connectionPriority": ["usb", "network"],  // Önce USB, sonra Network dene
+  
+  "usb": {
+    "enabled": true,  // USB desteği aktif
+    "ports": ["/dev/usb/lp0", "/dev/usb/lp1"]
+  },
+  
+  "network": {
+    "enabled": true,  // Network desteği aktif
+    "printerIP": "192.168.1.100",  // Yazıcının IP adresi
+    "port": 9100  // RAW printing portu
+  }
+}
+```
+
+**USB Yazıcı:** Yazıcı USB ile Pi'ye bağlıysa otomatik bulunur.
+
+**Network Yazıcı:** 
+- Yazıcı Ethernet/WiFi ile network'e bağlıysa IP adresini `printerIP`'ye yaz
+- Yazıcının IP'sini öğrenmek için: Router admin panelinden veya yazıcı ayarlarından
+
+**Öncelik Sistemi:**
+- `["usb", "network"]` → Önce USB dener, yoksa Network
+- `["network", "usb"]` → Önce Network dener, yoksa USB
+
+#### printdata/config.json - MQTT Ayarları
+
+- `printdata/config.json` - MQTT broker bilgileri
 
 ### 4. Mod Ayarlama (3 Yöntem)
 
@@ -240,9 +311,105 @@ sudo journalctl -u printdata -f
 - **Pi 5:** PAKETLEME modda (paket servis)
 - **Pi 6:** DEFAULT modda (yönetim ofisi)
 
+## 💡 Kullanım Senaryoları
+
+### **Senaryo 1: Sadece USB Yazıcı**
+```
+Kurulum:
+- Yazıcıyı USB ile Pi'ye bağla
+- Pi otomatik bulur
+- USB modunda çalışır
+
+Config:
+"connectionPriority": ["usb", "network"]
+```
+
+### **Senaryo 2: Sadece Network Yazıcı**
+```
+Kurulum:
+- Yazıcıyı router'a Ethernet ile bağla
+- config.json'a IP yaz
+- Pi otomatik bulur
+- Network modunda çalışır
+
+Config:
+"network": {
+  "printerIP": "192.168.1.100"
+}
+```
+
+### **Senaryo 3: POS + Pi (Paylaşımlı)**
+```
+[POS Sistemi] ----\
+                   \
+                    [Network] --> [Yazıcı (Ethernet)]
+                   /
+[Raspberry Pi] ----/
+
+Kurulum:
+- Yazıcıda Ethernet portu olmalı
+- Yazıcıyı router'a bağla
+- POS'u network printer olarak ayarla (IP: 192.168.1.100)
+- Pi config'e aynı IP'yi yaz
+- İkisi de aynı yazıcıya yazdırır (kuyruk sistemi)
+```
+
+### **Senaryo 4: İki Yazıcı (USB + Network)**
+```
+[Pi] --USB--> [Yazıcı 1]  (Online siparişler için)
+[Pi] --Network--> [Yazıcı 2]  (POS ile paylaşımlı)
+
+Config:
+"connectionPriority": ["usb"]  // USB öncelikli
+```
+
+---
+
 ## 🔍 Sorun Giderme
 
-### Mod değişmiyor:
+### Yazıcı bağlanamıyor (USB veya Network):
+```bash
+# Yazıcı durumunu kontrol et
+curl http://localhost:3001/status
+
+# Detaylı bilgi göreceksin:
+# - connected: true/false
+# - mode: "usb" veya "network"
+# - usb.available, network.available
+
+# Manuel yeniden tarama
+curl -X POST http://localhost:3001/scan
+
+# Logları izle
+sudo journalctl -u scanprinter -f
+```
+
+### Network yazıcı bulunamıyor:
+```bash
+# Yazıcının IP'sine ping atabilir misin?
+ping 192.168.1.100
+
+# Port 9100 açık mı?
+nc -zv 192.168.1.100 9100
+
+# Config'i kontrol et
+cat ~/pimanager/scanprinter/config.json
+```
+
+### USB yazıcı bulunamıyor:
+```bash
+# USB portları kontrol et
+ls -la /dev/usb/lp*
+ls -la /dev/ttyUSB*
+
+# Yazıcı takılı mı?
+lsusb
+
+# Servisi restart et
+sudo systemctl restart scanprinter
+```
+
+### Mod değişmiyor (Fiş Tipi):
 ```bash
 # 1. Mod dosyasını kontrol et
 cat /boot/printer-mode.txt
@@ -312,6 +479,77 @@ node test-order.js
 # [MODE] 🎯 Mod: KASA
 # [PRINT] ⏱️  YAZDIRMA BAŞLIYOR...
 ```
+
+## 🌐 Network Printer Kurulumu
+
+### Yazıcıyı Network'e Bağlama:
+
+#### 1. Yazıcının IP Adresini Ayarla
+
+**A) Yazıcının Kendi Menüsünden:**
+```
+Yazıcı → Setup/Config → Network Settings
+- DHCP: Enable (Otomatik IP) 
+  VEYA
+- Static IP: 192.168.1.100
+- Subnet: 255.255.255.0
+- Gateway: 192.168.1.1
+```
+
+**B) Router'dan:**
+- Yazıcıya sabit IP ata (MAC adresine göre)
+- Örnek: 192.168.1.100
+
+#### 2. Pi Config'i Güncelle
+
+```bash
+sudo nano ~/pi/pimanager/scanprinter/config.json
+```
+
+```json
+"network": {
+  "enabled": true,
+  "printerIP": "192.168.1.100",  // Yazıcının IP'si
+  "port": 9100
+}
+```
+
+#### 3. Test Et
+
+```bash
+# Yazıcıya ping at
+ping 192.168.1.100
+
+# Port 9100 açık mı?
+nc -zv 192.168.1.100 9100
+
+# Servisi restart et
+sudo systemctl restart scanprinter
+
+# Durumu kontrol et
+curl http://localhost:3001/status
+# "mode": "network" görünmeli
+```
+
+---
+
+### POS Sistemi ile Paylaşımlı Kullanım:
+
+```
+[POS] --USB--> [Yazıcı] <--Ethernet-- [Pi]
+          VEYA
+[POS] --Ethernet--> [Yazıcı] <--Ethernet-- [Pi]
+```
+
+**Avantajlar:**
+- ✅ Tek yazıcı, iki sistem
+- ✅ Otomatik kuyruk sistemi
+- ✅ Çakışma olmaz
+- ✅ POS'a dokunmadan kurulum
+
+**Not:** POS'u USB'den çıkarıp Ethernet'e almak isterseniz, POS ayarlarından "Network Printer" olarak aynı IP'yi girin.
+
+---
 
 ## 📱 Restoranda Kurulum
 
