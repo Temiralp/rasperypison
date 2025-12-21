@@ -121,3 +121,4 @@ echo "   - Sorun varsa: sudo journalctl -u scanprinter -f"
 echo "   - Manuel tarama: curl -X POST http://localhost:3001/scan"
 echo "   - Test yazdırma: node test-order.js (Windows'tan)"
 echo ""
+

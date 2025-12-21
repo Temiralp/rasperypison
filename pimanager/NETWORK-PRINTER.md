@@ -351,3 +351,4 @@ Eğer hayır:
 - İkisi de yoksa → Hata ver
 
 **Sen sadece config'e IP yazarsın, gerisi otomatik!** 🚀
+

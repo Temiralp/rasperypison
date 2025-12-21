@@ -391,3 +391,4 @@ Pi başarıyla kuruldu ve çalışıyor! 🎉
 - Mod değiştirmek için: `http://10.3.141.1/printer-mode.php`
 - RaspAP paneli: `http://10.3.141.1`
 - Logları izlemek için: `sudo journalctl -u printdata -f`
+

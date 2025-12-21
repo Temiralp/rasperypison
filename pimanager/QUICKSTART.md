@@ -133,3 +133,4 @@ Tüm bunlar çalışıyorsa hazır:
 - [ ] Test siparişi basılıyor
 
 🎉 **Sistem Hazır!**
+

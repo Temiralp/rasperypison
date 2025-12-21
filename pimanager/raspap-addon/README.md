@@ -211,3 +211,4 @@ Web sayfasını açtığınızda şöyle görünmeli:
 ```
 
 ✅ Tebrikler! Artık yazıcı modunu kolayca değiştirebilirsiniz.
+
